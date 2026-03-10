@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TRIBECO BEACH ARCADE - PAC-MAN</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0a0a1a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    font-family: 'Press Start 2P', monospace;
+    overflow: hidden;
+  }
+
+  .scanlines {
+    position: fixed; inset: 0; pointer-events: none; z-index: 100;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.08) 2px, rgba(0,0,0,0.08) 4px);
+  }
+
+  #game-wrapper {
+    position: relative;
+    background: #001a2e;
+    border: 4px solid #00aaff;
+    box-shadow: 0 0 40px #00aaff88, inset 0 0 60px #001040;
+    padding: 10px;
+  }
+
+  #hud {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 12px;
+    color: #fff;
+    font-size: 10px;
+    background: #000;
+    border-bottom: 3px solid #00aaff;
+  }
+
+  #hud .lives { display: flex; gap: 4px; }
+  .life-icon { width: 18px; height: 18px; background: #00ccff; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); display: inline-block; }
+
+  canvas {
+    display: block;
+    image-rendering: pixelated;
+    cursor: none;
+  }
+
+  #level-banner {
+    background: #000;
+    color: #00ffff;
+    text-align: center;
+    font-size: 9px;
+    padding: 5px;
+    border-top: 3px solid #00aaff;
+    letter-spacing: 2px;
+  }
+
+  #overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,10,30,0.92);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 50;
+    gap: 16px;
+  }
+
+  #overlay h1 {
+    color: #00ffff;
+    font-size: 20px;
+    text-shadow: 0 0 20px #00ffff;
+    animation: pulse 1s infinite alternate;
+  }
+
+  #overlay h2 { color: #ffff00; font-size: 13px; }
+  #overlay p { color: #aaffff; font-size: 9px; line-height: 1.8; text-align: center; }
+
+  .start-btn {
+    background: #00aaff;
+    color: #000;
+    border: none;
+    padding: 10px 24px;
+    font-family: 'Press Start 2P', monospace;
+    font-size: 11px;
+    cursor: pointer;
+    animation: blink 0.8s infinite;
+  }
+
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.3} }
+  @keyframes pulse { from{text-shadow:0 0 10px #00ffff} to{text-shadow:0 0 30px #00ffff, 0 0 60px #0088ff} }
+
+  #msg {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    color: #ffff00;
+    font-size: 16px;
+    text-shadow: 0 0 20px #ff8800;
+    z-index: 60;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s;
+  }
+</style>
+</head>
+<body>
+<div class="scanlines"></div>
+<div id="game-wrapper">
+  <div id="hud">
+    <div>SCORE:<br><span id="score-display">000000</span></div>
+    <div style="text-align:center">HIGH SCORE:<br><span id="hi-display">000000</span></div>
+    <div class="lives" id="lives-display"></div>
+  </div>
+  <canvas id="canvas"></canvas>
+  <div id="level-banner">LEVEL <span id="level-num">1</span> — TRIBECO BEACH ARCADE</div>
+  <div id="overlay">
+    <h1>🌊 TRIBECO</h1>
+    <h2>BEACH ARCADE</h2>
+    <p>WASD hoặc MŨI TÊN để di chuyển<br>Ăn tất cả đồng xu để qua màn<br>Trái lime = sức mạnh đặc biệt!</p>
+    <button class="start-btn" onclick="startGame()">▶ BẮT ĐẦU CHƠI</button>
+  </div>
+  <div id="msg" id="msg"></div>
+</div>
+
+<script>
+const TILE = 20;
+const COLS = 21, ROWS = 21;
+const W = COLS * TILE, H = ROWS * TILE;
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+canvas.width = W; canvas.height = H;
+
+// MAP: 1=wall, 0=dot, 2=empty, 3=power, 4=ghost-home
+const BASE_MAP = [
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+  [1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+  [1,3,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1,3,1],
+  [1,0,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1,0,1],
+  [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+  [1,0,1,1,0,1,0,1,1,1,1,1,1,1,0,1,0,1,1,0,1],
+  [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+  [1,1,1,1,0,1,1,1,2,2,1,2,2,1,1,1,0,1,1,1,1],
+  [1,1,1,1,0,1,2,2,2,2,2,2,2,2,2,1,0,1,1,1,1],
+  [1,1,1,1,0,1,2,1,4,4,4,4,4,1,2,1,0,1,1,1,1],
+  [2,2,2,2,0,2,2,1,4,4,4,4,4,1,2,2,0,2,2,2,2],
+  [1,1,1,1,0,1,2,1,1,1,1,1,1,1,2,1,0,1,1,1,1],
+  [1,1,1,1,0,1,2,2,2,2,2,2,2,2,2,1,0,1,1,1,1],
+  [1,1,1,1,0,1,2,1,1,1,1,1,1,1,2,1,0,1,1,1,1],
+  [1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1],
+  [1,0,1,1,0,1,1,1,0,1,1,1,0,1,1,1,0,1,1,0,1],
+  [1,3,0,1,0,0,0,0,0,0,2,0,0,0,0,0,0,1,0,3,1],
+  [1,1,0,1,0,1,0,1,1,1,1,1,1,1,0,1,0,1,0,1,1],
+  [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1],
+  [1,0,1,1,1,1,1,1,0,1,1,1,0,1,1,1,1,1,1,0,1],
+  [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+];
+
+let map, score, hiScore=0, lives, level, gameState, powerTimer, flashTimer;
+let pacman, ghosts, animFrame, inputDir;
+const msg = document.getElementById('msg');
+
+function cloneMap() { return BASE_MAP.map(r => [...r]); }
+
+function countDots(m) {
+  let c = 0;
+  for(let r=0;r<ROWS;r++) for(let c2=0;c2<COLS;c2++) if(m[r][c2]===0||m[r][c2]===3) c++;
+  return c;
+}
+
+const GHOST_COLORS = ['#FFD700','#FF6600','#FF4444','#FF88AA'];
+const GHOST_NAMES  = ['Blinky','Pinky','Inky','Clyde'];
+
+function initLevel() {
+  map = cloneMap();
+  inputDir = {x:0,y:0};
+  pacman = {
+    x: 10*TILE+TILE/2, y: 16*TILE+TILE/2,
+    dx:0, dy:0, nextDx:0, nextDy:0,
+    mouthAngle:0.25, mouthDir:1,
+    speed: 2,
+  };
+  ghosts = GHOST_COLORS.map((col,i) => ({
+    x: (8+i)*TILE+TILE/2, y: 9*TILE+TILE/2,
+    dx: (i%2===0)?1:-1, dy:0,
+    col, name: GHOST_NAMES[i],
+    speed: 1.5 + level*0.1,
+    frightened: false,
+    eaten: false,
+    exitTimer: i*80,
+    mode: 'house',
+  }));
+  powerTimer = 0;
+  flashTimer = 0;
+}
+
+function startGame() {
+  document.getElementById('overlay').style.display='none';
+  score = 0; lives = 3; level = 1;
+  document.getElementById('level-num').textContent = level;
+  updateHUD();
+  initLevel();
+  gameState = 'playing';
+  if(animFrame) cancelAnimationFrame(animFrame);
+  loop();
+}
+
+function updateHUD() {
+  document.getElementById('score-display').textContent = String(score).padStart(6,'0');
+  document.getElementById('hi-display').textContent   = String(hiScore).padStart(6,'0');
+  const lv = document.getElementById('lives-display');
+  lv.innerHTML = '';
+  for(let i=0;i<lives;i++) { const d=document.createElement('div'); d.className='life-icon'; lv.appendChild(d); }
+}
+
+function showMsg(text, dur=1500) {
+  msg.textContent = text;
+  msg.style.opacity = '1';
+  setTimeout(()=>{ msg.style.opacity='0'; }, dur);
+}
+
+// Input
+const keys = {};
+document.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if(['ArrowLeft','a','A'].some(k=>k===e.key)) inputDir={x:-1,y:0};
+  if(['ArrowRight','d','D'].some(k=>k===e.key)) inputDir={x:1,y:0};
+  if(['ArrowUp','w','W'].some(k=>k===e.key)) inputDir={x:0,y:-1};
+  if(['ArrowDown','s','S'].some(k=>k===e.key)) inputDir={x:0,y:1};
+});
+
+function tileAt(px,py) {
+  const col = Math.floor(px/TILE), row = Math.floor(py/TILE);
+  if(row<0||row>=ROWS||col<0||col>=COLS) return 2;
+  return map[row][col];
+}
+
+function canMove(cx,cy,dx,dy,speed) {
+  const nx = cx+dx*speed, ny = cy+dy*speed;
+  const r = TILE*0.42;
+  const pts = [[nx-r,ny-r],[nx+r,ny-r],[nx-r,ny+r],[nx+r,ny+r]];
+  return pts.every(([px,py])=>{
+    const t = tileAt(px,py);
+    return t!==1;
+  });
+}
+
+function movePacman() {
+  // Try queued direction
+  if((inputDir.x!==0||inputDir.y!==0) && canMove(pacman.x,pacman.y,inputDir.x,inputDir.y,pacman.speed)) {
+    pacman.dx=inputDir.x; pacman.dy=inputDir.y;
+  }
+  if(canMove(pacman.x,pacman.y,pacman.dx,pacman.dy,pacman.speed)) {
+    pacman.x += pacman.dx*pacman.speed;
+    pacman.y += pacman.dy*pacman.speed;
+  }
+  // Wrap tunnel
+  if(pacman.x < 0) pacman.x = W;
+  if(pacman.x > W) pacman.x = 0;
+
+  // Mouth anim
+  pacman.mouthAngle += 0.06*pacman.mouthDir;
+  if(pacman.mouthAngle>0.28||pacman.mouthAngle<0.01) pacman.mouthDir*=-1;
+
+  // Eat dot
+  const col = Math.floor(pacman.x/TILE), row = Math.floor(pacman.y/TILE);
+  if(row>=0&&row<ROWS&&col>=0&&col<COLS) {
+    if(map[row][col]===0) { map[row][col]=2; score+=10; if(score>hiScore) hiScore=score; updateHUD(); }
+    if(map[row][col]===3) {
+      map[row][col]=2; score+=50; if(score>hiScore) hiScore=score; updateHUD();
+      powerTimer=300; flashTimer=0;
+      ghosts.forEach(g=>{ if(!g.eaten){ g.frightened=true; g.dx*=-1; g.dy*=-1; }});
+      showMsg('POWER UP! 🌊');
+    }
+  }
+  // Check win
+  if(countDots(map)===0) {
+    gameState='levelup';
+    showMsg('LEVEL CLEAR! 🏖️', 2000);
+    setTimeout(()=>{ level++; document.getElementById('level-num').textContent=level; initLevel(); gameState='playing'; }, 2000);
+  }
+}
+
+function ghostAI(g) {
+  if(g.mode==='house') {
+    g.exitTimer--;
+    if(g.exitTimer<=0) { g.mode='exit'; g.x=10*TILE+TILE/2; g.y=9*TILE+TILE/2; g.dx=0; g.dy=-1; }
+    else { g.x += Math.sin(Date.now()*0.003+g.exitTimer)*0.5; return; }
+  }
+  if(g.mode==='exit') {
+    g.y -= 1.2;
+    if(g.y < 8*TILE+TILE/2) { g.mode='roam'; g.dy=-1; g.dx=0; }
+    return;
+  }
+
+  const speed = g.frightened ? 1 : g.speed;
+  if(canMove(g.x,g.y,g.dx,g.dy,speed)) {
+    g.x += g.dx*speed; g.y += g.dy*speed;
+  }
+  // Tunnel
+  if(g.x<0) g.x=W; if(g.x>W) g.x=0;
+
+  // Turn decision at grid center
+  const cx = Math.round((g.x - TILE/2)/TILE)*TILE+TILE/2;
+  const cy = Math.round((g.y - TILE/2)/TILE)*TILE+TILE/2;
+  if(Math.abs(g.x-cx)<speed+1 && Math.abs(g.y-cy)<speed+1) {
+    g.x=cx; g.y=cy;
+    const dirs = [{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}]
+      .filter(d=>!(d.x===-g.dx&&d.y===-g.dy))
+      .filter(d=>canMove(g.x,g.y,d.x,d.y,speed));
+
+    if(dirs.length>0) {
+      let chosen;
+      if(g.frightened) {
+        chosen = dirs[Math.floor(Math.random()*dirs.length)];
+      } else {
+        // Chase pacman
+        const tx=pacman.x, ty=pacman.y;
+        chosen = dirs.reduce((best,d)=>{
+          const nx=g.x+d.x*TILE, ny=g.y+d.y*TILE;
+          const dist=(nx-tx)**2+(ny-ty)**2;
+          return dist<best.dist?{d,dist}:best;
+        },{d:dirs[0],dist:Infinity}).d;
+      }
+      g.dx=chosen.x; g.dy=chosen.y;
+    }
+  }
+}
+
+function checkCollisions() {
+  ghosts.forEach(g=>{
+    const dx=pacman.x-g.x, dy=pacman.y-g.y;
+    if(Math.sqrt(dx*dx+dy*dy)<TILE*0.85) {
+      if(g.frightened && !g.eaten) {
+        g.eaten=true; g.frightened=false;
+        score+=200; if(score>hiScore) hiScore=score; updateHUD();
+        showMsg('EAT! +200 🎯');
+        setTimeout(()=>{ g.eaten=false; g.mode='house'; g.exitTimer=120; g.x=(8+ghosts.indexOf(g))*TILE+TILE/2; g.y=9*TILE+TILE/2; g.dx=1;g.dy=0; }, 2000);
+      } else if(!g.frightened && !g.eaten) {
+        lives--;
+        updateHUD();
+        if(lives<=0) {
+          gameState='gameover';
+          showMsg('GAME OVER 😢', 9999);
+          setTimeout(()=>{
+            const ov = document.getElementById('overlay');
+            ov.innerHTML = <h1>GAME OVER</h1><h2>SCORE: ${String(score).padStart(6,'0')}</h2><p>HIGH SCORE: ${String(hiScore).padStart(6,'0')}</p><button class="start-btn" onclick="startGame()">▶ CHƠI LẠI</button>;
+            ov.style.display='flex';
+          }, 1500);
+        } else {
+          showMsg(OOPS! Còn ${lives} mạng 💔);
+          pacman.x=10*TILE+TILE/2; pacman.y=16*TILE+TILE/2;
+          pacman.dx=0; pacman.dy=0;
+          ghosts.forEach((gh,i)=>{ gh.x=(8+i)*TILE+TILE/2; gh.y=9*TILE+TILE/2; gh.mode='house'; gh.exitTimer=i*80; gh.frightened=false; gh.eaten=false; });
+        }
+      }
+    }
+  });
+}
+
+// ---- DRAWING ----
+function drawMaze() {
+  // Background
+  ctx.fillStyle='#003355';
+  ctx.fillRect(0,0,W,H);
+
+  for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) {
+    const t=map[r][c];
+    const x=c*TILE, y=r*TILE;
+    if(t===1) {
+      // Teal wall with glow
+      ctx.fillStyle='#0077aa';
+      ctx.fillRect(x,y,TILE,TILE);
+      ctx.fillStyle='#00aadd';
+      ctx.fillRect(x+1,y+1,TILE-2,TILE-2);
+      ctx.fillStyle='#004466';
+      ctx.fillRect(x+3,y+3,TILE-6,TILE-6);
+    }
+    if(t===0) {
+      // Dot (coin/banana shape)
+      ctx.fillStyle='#f4d03f';
+      ctx.beginPath();
+      ctx.arc(x+TILE/2, y+TILE/2, 3, 0, Math.PI*2);
+      ctx.fill();
+    }
+    if(t===3) {
+      // Power pellet (lime)
+      const flash = Math.floor(Date.now()/300)%2===0;
+      if(flash || powerTimer<=0) {
+        ctx.fillStyle='#7fff00';
+        ctx.beginPath();
+        ctx.arc(x+TILE/2, y+TILE/2, 7, 0, Math.PI*2);
+        ctx.fill();
+        ctx.fillStyle='#aeff55';
+        ctx.beginPath();
+        ctx.arc(x+TILE/2-2, y+TILE/2-2, 3, 0, Math.PI*2);
+        ctx.fill();
+      }
+    }
+  }
+}
+
+function drawPacman() {
+  const p = pacman;
+  const angle = Math.atan2(p.dy, p.dx||1);
+  const mouth = p.mouthAngle * Math.PI;
+
+  // Glow
+  const grd = ctx.createRadialGradient(p.x,p.y,2,p.x,p.y,TILE*0.8);
+  grd.addColorStop(0,'rgba(0,200,255,0.3)');
+  grd.addColorStop(1,'transparent');
+  ctx.fillStyle=grd;
+  ctx.beginPath(); ctx.arc(p.x,p.y,TILE*0.8,0,Math.PI*2); ctx.fill();
+
+  // Body - water drop blue
+  ctx.fillStyle='#00ccff';
+  ctx.beginPath();
+  ctx.moveTo(p.x,p.y);
+  ctx.arc(p.x,p.y,TILE*0.46,angle+mouth,angle+Math.PI*2-mouth);
+  ctx.closePath();
+  ctx.fill();
+
+  // Shine
+  ctx.fillStyle='rgba(255,255,255,0.35)';
+  ctx.beginPath();
+  ctx.arc(p.x-3,p.y-3,5,0,Math.PI*2);
+  ctx.fill();
+
+  // Eye
+  ctx.fillStyle='#003';
+  ctx.beginPath();
+  const ex = p.x + Math.cos(angle-0.5)*8;
+  const ey = p.y + Math.sin(angle-0.5)*8;
+  ctx.arc(ex,ey,2.5,0,Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle='#fff';
+  ctx.beginPath();
+  ctx.arc(ex-0.5,ey-0.5,1,0,Math.PI*2);
+  ctx.fill();
+
+  // Cheek blush
+  ctx.fillStyle='rgba(255,150,180,0.5)';
+  ctx.beginPath();
+  ctx.arc(p.x+4,p.y+5,4,0,Math.PI*2);
+  ctx.fill();
+}
+
+function drawGhost(g) {
+  if(g.eaten) return; // Invisible while returning
+  const x=g.x, y=g.y, r=TILE*0.45;
+
+  let col = g.col;
+  if(g.frightened) {
+    const fl = powerTimer<80 && Math.floor(Date.now()/200)%2===0;
+    col = fl?'#fff':'#4444ff';
+  }
+
+  // Body
+  ctx.fillStyle=col;
+  ctx.beginPath();
+  ctx.arc(x,y,r,Math.PI,0);
+  ctx.lineTo(x+r,y+r*0.8);
+  for(let i=3;i>=0;i--) {
+    const wave=r*0.18;
+    ctx.lineTo(x+r-r*2*(i/3),y+r*0.8-(i%2===0?wave:0));
+  }
+  ctx.lineTo(x-r,y+r*0.8);
+  ctx.closePath();
+  ctx.fill();
+
+  // Eyes
+  if(!g.frightened) {
+    ctx.fillStyle='#fff';
+    ctx.beginPath(); ctx.arc(x-5,y-2,4,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x+5,y-2,4,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#0044ff';
+    ctx.beginPath(); ctx.arc(x-4+g.dx*2,y-2+g.dy*2,2,0,Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(x+6+g.dx*2,y-2+g.dy*2,2,0,Math.PI*2); ctx.fill();
+  } else {
+    ctx.fillStyle='#ffff00';
+    ctx.font='9px sans-serif';
+    ctx.textAlign='center';
+    ctx.fillText('><',x,y+2);
+  }
+
+  // Mini icon above ghost
+  ctx.font='10px sans-serif';
+  ctx.textAlign='center';
+  const icons=['🥤','🧃','⭐','🍊'];
+  ctx.fillText(icons[ghosts.indexOf(g)%4], x, y-r-2);
+}
+
+// Palm trees
+function drawPalms() {
+  [[0,H/2],[W,H/2],[0,H/2+60],[W,H/2+60]].forEach(([px,py])=>{
+    ctx.strokeStyle='#6b3a1e'; ctx.lineWidth=4;
+    ctx.beginPath(); ctx.moveTo(px,py+40); ctx.quadraticCurveTo(px+10*(px===0?1:-1),py,px,py-20); ctx.stroke();
+    ctx.fillStyle='#2d8a3e';
+    for(let a=0;a<6;a++){
+      ctx.beginPath();
+      const ang=a/6*Math.PI*2;
+      ctx.moveTo(px,py-20);
+      ctx.quadraticCurveTo(px+Math.cos(ang)*20,py-20+Math.sin(ang)*10,px+Math.cos(ang)*30,py-20+Math.sin(ang)*20);
+      ctx.lineWidth=3; ctx.strokeStyle='#2d8a3e'; ctx.stroke();
+    }
+  });
+}
+
+let tick=0;
+function loop() {
+  if(gameState!=='playing') { animFrame=requestAnimationFrame(loop); return; }
+  tick++;
+
+  // Power timer
+  if(powerTimer>0) {
+    powerTimer--;
+    if(powerTimer===0) { ghosts.forEach(g=>{ g.frightened=false; }); }
+  }
+
+  movePacman();
+  ghosts.forEach(g=>ghostAI(g));
+  checkCollisions();
+
+  // Draw
+  drawMaze();
+  drawPalms();
+  drawPacman();
+  ghosts.forEach(g=>drawGhost(g));
+
+  animFrame=requestAnimationFrame(loop);
+}
+
+// Start animation loop (idle)
+gameState='idle';
+(function idleLoop(){
+  if(gameState!=='idle'){return;}
+  ctx.fillStyle='#003355'; ctx.fillRect(0,0,W,H);
+  drawPalms();
+  requestAnimationFrame(idleLoop);
+})();
+</script>
+</body>
+</html>
